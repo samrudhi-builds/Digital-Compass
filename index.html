@@ -4,6 +4,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f2e7">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" href="./icons/compass-180.png">
+  <link rel="icon" href="./icons/compass-192.png">
   <title>Digital Compass</title>
   <style>
     :root {
@@ -65,7 +68,11 @@
     #status { margin: 0 0 1.1rem; max-width: 37ch; color: var(--muted); line-height: 1.5; }
     .actions { display: flex; gap: .7rem; flex-wrap: wrap; }
     button { min-height: 44px; padding: .65rem 1.05rem; border: 1px solid var(--ink); border-radius: .35rem; background: var(--ink); color: white; line-height: 1.2; font-family: inherit; font-size: .94rem; font-weight: 600; cursor: pointer; }
-    #demo-button { background: transparent; color: var(--ink); }
+    .bearing-controls { margin-top: 1rem; }
+    #guidance { margin: .65rem 0 0; font: 550 .9rem/1.4 var(--mono); }
+    #offline { font: .73rem/1.5 var(--mono); color: var(--muted); }
+    .site-links { display: flex; align-items: center; gap: 1rem; }
+    #lock-button, #demo-button { background: transparent; color: var(--ink); }
     button:hover { filter: brightness(1.16); }
     button:disabled { cursor: wait; opacity: .68; }
     :focus-visible { outline: 3px solid var(--orange); outline-offset: 4px; }
@@ -81,13 +88,26 @@
       #direction { font-size: 1.1rem; }
       .controls { margin-top: .8rem; padding-top: .8rem; }
     }
+    @media (orientation: landscape) and (max-height: 520px) {
+      .shell { width: min(65rem, 94%); }
+      header { padding: .45rem 0; }
+      main { grid-template-columns: .85fr 1.15fr; gap: 1rem; padding: .65rem 0; align-items: start; }
+      .instrument { aspect-ratio: auto; max-height: none; padding: .65rem; }
+      .dial { width: min(96%, 70svh); }
+      .readout { font-size: 3.2rem; margin: .15rem 0; }
+      #direction { font-size: 1rem; }
+      .controls, .bearing-controls { margin-top: .5rem; }
+      .controls { padding-top: .5rem; }
+      #status, #demo-controls { margin: 0 0 .4rem; }
+      #guidance { margin-top: .25rem; }
+    }
   </style>
 </head>
 <body>
   <div class="shell">
     <header>
       <h1><span class="mark" aria-hidden="true"></span>Digital Compass</h1>
-      <a href="https://github.com/samrudhi-builds/Digital-Compass">Source code</a>
+      <div class="site-links"><span id="offline"></span><a href="https://github.com/samrudhi-builds/Digital-Compass">Source code</a></div>
     </header>
     <main>
       <div class="instrument" aria-hidden="true">
@@ -101,7 +121,7 @@
         <div class="readout"><span id="degrees">—</span><span class="unit">°</span></div>
         <div id="direction">Standby</div>
         <div class="controls">
-          <p id="status" role="status">Hold your phone flat in portrait, then enable the compass.</p>
+          <p id="status" role="status">Point the top of your screen in the direction you want to measure, then enable the compass.</p>
           <div id="demo-controls" hidden>
             <label class="label" for="slider">Demo heading</label>
             <input id="slider" type="range" min="0" max="359" value="45">
@@ -109,6 +129,10 @@
           <div class="actions">
             <button id="enable" type="button">Enable compass</button>
             <button id="demo-button" type="button">Try demo</button>
+          </div>
+          <div class="bearing-controls" id="bearing-controls" hidden>
+            <button id="lock-button" type="button">Lock bearing</button>
+            <p id="guidance" hidden></p>
           </div>
         </div>
       </section>
@@ -153,25 +177,91 @@
 
     function displayHeading(heading) {
       const degrees = Math.round(heading) % 360;
+      currentDegrees = degrees;
       byId('degrees').textContent = String(degrees).padStart(3, '0');
       byId('direction').textContent = directions[Math.round(degrees / 45) % 8];
       rotor.style.setProperty('--bearing', heading + 'deg');
+      updateLock();
     }
 
-    // A flat phone's absolute alpha increases counterclockwise. A compass bearing increases clockwise.
-    function readHeading(event) {
-      const compass = event.webkitCompassHeading;
-      if (Number.isFinite(compass) && compass >= 0 && compass <= 360 && !(event.webkitCompassAccuracy < 0)) {
-        return compass % 360;
+    const radians = Math.PI / 180;
+    const wrap = degrees => (degrees % 360 + 360) % 360;
+
+    function northReference(event) {
+      const heading = event.webkitCompassHeading;
+      if (Number.isFinite(heading) && heading >= 0 && heading <= 360 && !(event.webkitCompassAccuracy < 0)) {
+        return { bearing: heading, fromPortrait: true };
       }
       if ((event.absolute === true || event.type === 'deviceorientationabsolute') &&
           Number.isFinite(event.alpha) && event.alpha >= 0 && event.alpha <= 360) {
-        return (360 - event.alpha) % 360;
+        return { bearing: -event.alpha, fromPortrait: false };
       }
       return null;
     }
 
+    // Project the display's top edge onto the horizontal plane using the W3C Z-X-Y frame.
+    // https://www.w3.org/TR/orientation-event/#alternate-device-orientation-representations
+    function screenHeading(sample) {
+      const angle = (screen.orientation?.angle ?? window.orientation ?? 0) * radians;
+      const x = Math.sin(angle);
+      const y = Math.cos(angle);
+      const pitch = sample.beta * radians;
+      const roll = sample.gamma * radians;
+      const east = x * Math.cos(roll);
+      const north = x * Math.sin(pitch) * Math.sin(roll) + y * Math.cos(pitch);
+      if (Math.hypot(east, north) < 0.12) return null;
+      let offset = Math.atan2(east, north) / radians;
+      if (sample.fromPortrait) {
+        // Safari supplies the bearing of the portrait edge, already corrected for pitch.
+        if (Math.abs(Math.cos(pitch)) < 0.12) return null;
+        if (Math.cos(pitch) < 0) offset -= 180;
+      }
+      return wrap(sample.bearing + offset);
+    }
+
     let mode = 'idle';
+    let currentDegrees = null;
+    let lastSample = null;
+    let demoTarget = null;
+    let liveTarget = null;
+    const storageKey = 'digital-compass:bearing:' + new URL('./', location.href).pathname;
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved !== null && /^\d{1,3}$/.test(saved) && Number(saved) < 360) liveTarget = Number(saved);
+    } catch { /* Storage can be unavailable in private browsing. */ }
+
+    function updateLock() {
+      const target = mode === 'demo' ? demoTarget : liveTarget;
+      byId('bearing-controls').hidden = currentDegrees === null && target === null;
+      byId('lock-button').textContent = target === null ? 'Lock bearing' : 'Clear bearing';
+      byId('guidance').hidden = target === null;
+      if (target === null) return;
+      const prefix = String(target).padStart(3, '0') + '° · ';
+      if (currentDegrees === null) {
+        byId('guidance').textContent = prefix + 'Waiting for heading';
+        return;
+      }
+      const turn = wrap(target - currentDegrees + 180) - 180;
+      let instruction = 'On course';
+      if (Math.abs(turn) === 180) instruction = 'Turn around 180°';
+      else if (turn !== 0) instruction = 'Turn ' + (turn > 0 ? 'right ' : 'left ') + Math.abs(turn) + '°';
+      byId('guidance').textContent = prefix + instruction;
+    }
+
+    byId('lock-button').addEventListener('click', () => {
+      if (mode === 'demo') {
+        demoTarget = demoTarget === null ? currentDegrees : null;
+      } else {
+        liveTarget = liveTarget === null ? currentDegrees : null;
+        try {
+          if (liveTarget === null) localStorage.removeItem(storageKey);
+          else localStorage.setItem(storageKey, String(liveTarget));
+        } catch { /* The lock still works for the current session. */ }
+      }
+      updateLock();
+    });
+    updateLock();
+
     let timer;
     let attempt = 0;
     function reset(message = initialStatus) {
@@ -180,6 +270,10 @@
       window.removeEventListener('deviceorientation', onReading);
       window.removeEventListener('deviceorientationabsolute', onReading);
       mode = 'idle';
+      currentDegrees = null;
+      lastSample = null;
+      demoTarget = null;
+      updateLock();
       byId('mode').textContent = 'Heading';
       byId('degrees').textContent = '—';
       byId('direction').textContent = 'Standby';
@@ -192,17 +286,39 @@
     }
 
     function onReading(event) {
-      const heading = readHeading(event);
-      if (heading === null) return;
-      if (mode !== 'live') {
+      const reference = northReference(event);
+      if (reference === null) return;
+      lastSample = { ...reference, beta: event.beta ?? 0, gamma: event.gamma ?? 0 };
+      updateLive();
+    }
+
+    function updateLive() {
+      if (!lastSample) return;
+      const heading = screenHeading(lastSample);
+      const firstReading = mode !== 'live';
+      if (firstReading) {
         clearTimeout(timer);
         mode = 'live';
         byId('mode').textContent = 'Live heading';
-        byId('status').textContent = 'Hold your phone flat in portrait. The orange tip points north.';
         enableButton.textContent = 'Stop compass';
+      }
+      if (!Number.isFinite(heading)) {
+        if (!firstReading && currentDegrees === null) return;
+        currentDegrees = null;
+        byId('degrees').textContent = '—';
+        byId('direction').textContent = 'Tilt required';
+        rotor.style.removeProperty('--bearing');
+        byId('status').textContent = 'Lower your phone slightly so the top edge has a clear direction.';
+        updateLock();
+        return;
+      }
+      if (firstReading || currentDegrees === null) {
+        byId('status').textContent = 'The top of your screen sets the heading. The orange tip points north.';
       }
       displayHeading(heading);
     }
+    screen.orientation?.addEventListener('change', updateLive);
+    window.addEventListener('orientationchange', updateLive);
 
     enableButton.addEventListener('click', async () => {
       if (mode === 'live' || mode === 'waiting') {
@@ -238,7 +354,7 @@
       mode = 'waiting';
       enableButton.disabled = false;
       enableButton.textContent = 'Cancel';
-      byId('status').textContent = 'Waiting for a north-referenced heading. Hold your phone flat.';
+      byId('status').textContent = 'Waiting for a north-referenced heading.';
       timer = setTimeout(() => reset('No compass heading received. Try again on a phone with a compass sensor.'), 5000);
       window.addEventListener('deviceorientationabsolute', onReading);
       window.addEventListener('deviceorientation', onReading);
@@ -258,6 +374,12 @@
     });
     slider.addEventListener('input', () => displayHeading(Number(slider.value)));
     window.addEventListener('pagehide', () => reset());
+    if ('serviceWorker' in navigator && window.isSecureContext) {
+      navigator.serviceWorker.register('./sw.js')
+        .then(() => navigator.serviceWorker.ready)
+        .then(() => { byId('offline').textContent = 'Ready offline'; })
+        .catch(() => { byId('offline').textContent = 'Online only'; });
+    }
   </script>
 </body>
 </html>
