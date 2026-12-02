@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f2e7">
+  <title>Digital Compass</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f2e7;
+      --ink: #19392f;
+      --muted: #536557;
+      --line: #bdc4af;
+      --orange: #ad421b;
+      --mono: "IBM Plex Mono", ui-monospace, monospace;
+      font-family: "Instrument Sans", system-ui, sans-serif;
+      color: var(--ink);
+      background: var(--paper);
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    .shell { width: min(65rem, 92%); margin: auto; }
+    header { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.25rem 0; border-bottom: 1px solid var(--ink); }
+    h1 { display: flex; align-items: center; gap: .65rem; margin: 0; font: 600 1.2rem/1.2 system-ui, sans-serif; letter-spacing: -.035em; }
+    .mark { display: inline-grid; place-items: center; width: 1.55rem; height: 1.55rem; border-radius: 50%; background: var(--ink); }
+    .mark::after { content: ""; width: .46rem; height: 1rem; transform: rotate(36deg); clip-path: polygon(50% 0, 100% 65%, 50% 100%, 0 35%); background: linear-gradient(var(--paper) 50%, #eb8053 50%); }
+    a { color: var(--ink); text-underline-offset: .2em; }
+    header a { font-size: .86rem; }
+    main { display: grid; grid-template-columns: 1.16fr 1fr; align-items: center; gap: clamp(2rem, 5vw, 5rem); padding: clamp(2rem, 7vh, 5rem) 0; }
+    .instrument {
+      display: grid; place-items: center; position: relative; aspect-ratio: 1; border: 1px solid var(--line);
+      background-color: #e7ead9;
+      background-image: linear-gradient(#556d4b12 1px, transparent 1px), linear-gradient(90deg, #556d4b12 1px, transparent 1px);
+      background-size: 21px 21px;
+    }
+    .dial {
+      position: relative; width: 83%; aspect-ratio: 1; border-radius: 50%; container-type: inline-size;
+      background: #243e33; border: 2px solid #294837;
+      box-shadow: 0 .25rem 0 #8a9680, 0 .7rem 1rem #253c2924, inset 0 0 0 3px #6e7d66;
+    }
+    .face { position: absolute; inset: 4%; border-radius: 50%; background: #faf7e8; border: 1px solid #071f17; }
+    #rotor { position: absolute; inset: 0; border-radius: 50%; transform: rotate(calc(-1 * var(--bearing, 0deg))); }
+    #rotor::before { content: ""; position: absolute; inset: 25%; border: 1px solid #929e8360; border-radius: 50%; }
+    #rotor::after { content: ""; position: absolute; inset: 34%; border: 1px dashed #929e835e; border-radius: 50%; }
+    .tick { position: absolute; inset: 2%; transform: rotate(var(--angle)); }
+    .tick::before { content: ""; display: block; width: 1px; height: 2%; margin: auto; background: #627056; }
+    .tick.major::before { height: 4%; width: 2px; background: var(--ink); }
+    .dial-label { position: absolute; line-height: 1; transform: translate(-50%, -50%) rotate(var(--bearing, 0deg)); font: 600 3.2cqi/1 var(--mono); color: var(--muted); }
+    .dial-label.cardinal { font: 700 8.2cqi/1 "Barlow Condensed", system-ui, sans-serif; color: var(--ink); }
+    .dial-label.north { color: var(--orange); }
+    .rose { position: absolute; inset: 23%; z-index: 1; }
+    .point { position: absolute; left: 44%; bottom: 50%; width: 12%; height: 50%; transform-origin: 50% 100%; transform: rotate(var(--angle)); clip-path: polygon(50% 0, 100% 100%, 0 100%); background: linear-gradient(to right, #7c8a73 50%, #536754 50%); }
+    .point.north { background: linear-gradient(to right, #e87b43 50%, #ad421b 50%); }
+    .point.south { background: linear-gradient(to right, #3b5141 50%, #1d382c 50%); }
+    .point.side { height: 34%; }
+    .point.diagonal { width: 8%; left: 46%; height: 22%; }
+    .pin { position: absolute; inset: 46.5%; border-radius: 50%; background: #f7e7bf; border: 2px solid #233a2d; z-index: 2; }
+    .index { position: absolute; left: 48.4%; top: 0.8%; width: 3.2%; height: 3.4%; background: #ffb47b; clip-path: polygon(0 0, 100% 0, 50% 100%); }
+    .label { font: 600 .72rem/1.4 var(--mono); text-transform: uppercase; letter-spacing: .12em; }
+    .readout { display: flex; align-items: flex-start; gap: .12em; margin: .7rem 0 .25rem; font: 500 clamp(4.6rem, 8vw, 7.6rem)/.98 var(--mono); letter-spacing: -.09em; }
+    .unit { color: var(--orange); font-size: .57em; }
+    #direction { min-height: 1.5em; font-size: 1.4rem; font-weight: 550; }
+    .controls { border-top: 1px solid var(--line); margin-top: 1.5rem; padding-top: 1.25rem; }
+    #status { margin: 0 0 1.1rem; max-width: 37ch; color: var(--muted); line-height: 1.5; }
+    .actions { display: flex; gap: .7rem; flex-wrap: wrap; }
+    button { min-height: 44px; padding: .65rem 1.05rem; border: 1px solid var(--ink); border-radius: .35rem; background: var(--ink); color: white; line-height: 1.2; font-family: inherit; font-size: .94rem; font-weight: 600; cursor: pointer; }
+    #demo-button { background: transparent; color: var(--ink); }
+    button:hover { filter: brightness(1.16); }
+    button:disabled { cursor: wait; opacity: .68; }
+    :focus-visible { outline: 3px solid var(--orange); outline-offset: 4px; }
+    #demo-controls { margin: 1rem 0; }
+    input { display: block; width: 100%; min-height: 32px; margin: .25rem 0 0; accent-color: var(--orange); }
+    @media (max-width: 680px) {
+      .shell { width: min(30rem, 91%); }
+      header { padding: .9rem 0; }
+      main { grid-template-columns: 1fr; gap: 1.3rem; padding: 1.15rem 0 2rem; }
+      .instrument { width: 100%; max-height: 43svh; aspect-ratio: auto; padding: .7rem; }
+      .dial { width: min(82%, 38svh); }
+      .readout { font-size: 4.4rem; margin-top: .35rem; }
+      #direction { font-size: 1.1rem; }
+      .controls { margin-top: .8rem; padding-top: .8rem; }
+    }
+  </style>
+</head>
+<body>
+  <div class="shell">
+    <header>
+      <h1><span class="mark" aria-hidden="true"></span>Digital Compass</h1>
+      <a href="https://github.com/samrudhi-builds/Digital-Compass">Source code</a>
+    </header>
+    <main>
+      <div class="instrument" aria-hidden="true">
+        <div class="dial">
+          <div class="face"><div id="rotor"><div class="rose" id="rose"></div></div></div>
+          <div class="index"></div>
+        </div>
+      </div>
+      <section aria-label="Compass controls">
+        <div class="label" id="mode">Heading</div>
+        <div class="readout"><span id="degrees">—</span><span class="unit">°</span></div>
+        <div id="direction">Standby</div>
+        <div class="controls">
+          <p id="status" role="status">Hold your phone flat in portrait, then enable the compass.</p>
+          <div id="demo-controls" hidden>
+            <label class="label" for="slider">Demo heading</label>
+            <input id="slider" type="range" min="0" max="359" value="45">
+          </div>
+          <div class="actions">
+            <button id="enable" type="button">Enable compass</button>
+            <button id="demo-button" type="button">Try demo</button>
+          </div>
+        </div>
+      </section>
+    </main>
+    <noscript>Enable JavaScript to use the compass or try the demo dial.</noscript>
+  </div>
+  <script>
+    const byId = id => document.getElementById(id);
+    const rotor = byId('rotor');
+    const enableButton = byId('enable');
+    const demoButton = byId('demo-button');
+    const slider = byId('slider');
+    const directions = ['North', 'Northeast', 'East', 'Southeast', 'South', 'Southwest', 'West', 'Northwest'];
+    const initialStatus = byId('status').textContent;
+
+    // Draw the scale once. A single rotation moves the scale and compass rose together.
+    for (let angle = 0; angle < 360; angle += 5) {
+      const tick = document.createElement('i');
+      tick.className = angle % 15 === 0 ? 'tick major' : 'tick';
+      tick.style.setProperty('--angle', angle + 'deg');
+      rotor.append(tick);
+      if (angle % 30 !== 0) continue;
+      const label = document.createElement('span');
+      const cardinal = angle % 90 === 0;
+      label.className = 'dial-label' + (cardinal ? ' cardinal' : '') + (angle === 0 ? ' north' : '');
+      label.textContent = cardinal ? ['N', 'E', 'S', 'W'][angle / 90] : angle;
+      const radians = angle * Math.PI / 180;
+      label.style.left = (50 + 37 * Math.sin(radians)) + '%';
+      label.style.top = (50 - 37 * Math.cos(radians)) + '%';
+      rotor.append(label);
+    }
+    const points = ['north', 'diagonal', 'side', 'diagonal', 'south', 'diagonal', 'side', 'diagonal'];
+    for (const [index, style] of points.entries()) {
+      const point = document.createElement('i');
+      point.className = 'point ' + style;
+      point.style.setProperty('--angle', (index * 45) + 'deg');
+      byId('rose').append(point);
+    }
+    const pin = document.createElement('i');
+    pin.className = 'pin';
+    byId('rose').append(pin);
+
+    function displayHeading(heading) {
+      const degrees = Math.round(heading) % 360;
+      byId('degrees').textContent = String(degrees).padStart(3, '0');
+      byId('direction').textContent = directions[Math.round(degrees / 45) % 8];
+      rotor.style.setProperty('--bearing', heading + 'deg');
+    }
+
+    // A flat phone's absolute alpha increases counterclockwise. A compass bearing increases clockwise.
+    function readHeading(event) {
+      const compass = event.webkitCompassHeading;
+      if (Number.isFinite(compass) && compass >= 0 && compass <= 360 && !(event.webkitCompassAccuracy < 0)) {
+        return compass % 360;
+      }
+      if ((event.absolute === true || event.type === 'deviceorientationabsolute') &&
+          Number.isFinite(event.alpha) && event.alpha >= 0 && event.alpha <= 360) {
+        return (360 - event.alpha) % 360;
+      }
+      return null;
+    }
+
+    let mode = 'idle';
+    let timer;
+    let attempt = 0;
+    function reset(message = initialStatus) {
+      attempt++;
+      clearTimeout(timer);
+      window.removeEventListener('deviceorientation', onReading);
+      window.removeEventListener('deviceorientationabsolute', onReading);
+      mode = 'idle';
+      byId('mode').textContent = 'Heading';
+      byId('degrees').textContent = '—';
+      byId('direction').textContent = 'Standby';
+      byId('status').textContent = message;
+      rotor.style.removeProperty('--bearing');
+      enableButton.disabled = false;
+      enableButton.textContent = 'Enable compass';
+      demoButton.textContent = 'Try demo';
+      byId('demo-controls').hidden = true;
+    }
+
+    function onReading(event) {
+      const heading = readHeading(event);
+      if (heading === null) return;
+      if (mode !== 'live') {
+        clearTimeout(timer);
+        mode = 'live';
+        byId('mode').textContent = 'Live heading';
+        byId('status').textContent = 'Hold your phone flat in portrait. The orange tip points north.';
+        enableButton.textContent = 'Stop compass';
+      }
+      displayHeading(heading);
+    }
+
+    enableButton.addEventListener('click', async () => {
+      if (mode === 'live' || mode === 'waiting') {
+        reset();
+        return;
+      }
+      reset();
+      if (!window.isSecureContext) {
+        reset('Open this page over HTTPS to use the compass sensor.');
+        return;
+      }
+      const orientation = window.DeviceOrientationEvent;
+      if (!orientation) {
+        reset('This browser has no compass sensor available. You can still try the demo.');
+        return;
+      }
+      const currentAttempt = attempt;
+      if (typeof orientation.requestPermission === 'function') {
+        enableButton.disabled = true;
+        byId('status').textContent = 'Allow orientation access to read your heading.';
+        try {
+          const permission = await orientation.requestPermission(true);
+          if (currentAttempt !== attempt) return;
+          if (permission !== 'granted') {
+            reset('Compass permission was denied. Check this site’s motion permissions or try the demo.');
+            return;
+          }
+        } catch {
+          if (currentAttempt === attempt) reset('Compass access failed. Check this site’s permissions and try again.');
+          return;
+        }
+      }
+      mode = 'waiting';
+      enableButton.disabled = false;
+      enableButton.textContent = 'Cancel';
+      byId('status').textContent = 'Waiting for a north-referenced heading. Hold your phone flat.';
+      timer = setTimeout(() => reset('No compass heading received. Try again on a phone with a compass sensor.'), 5000);
+      window.addEventListener('deviceorientationabsolute', onReading);
+      window.addEventListener('deviceorientation', onReading);
+    });
+
+    demoButton.addEventListener('click', () => {
+      const wasDemo = mode === 'demo';
+      reset();
+      if (wasDemo) return;
+      mode = 'demo';
+      byId('mode').textContent = 'Demo heading';
+      byId('status').textContent = 'Move the slider to turn the dial.';
+      demoButton.textContent = 'Exit demo';
+      byId('demo-controls').hidden = false;
+      displayHeading(Number(slider.value));
+      slider.focus();
+    });
+    slider.addEventListener('input', () => displayHeading(Number(slider.value)));
+    window.addEventListener('pagehide', () => reset());
+  </script>
+</body>
+</html>
